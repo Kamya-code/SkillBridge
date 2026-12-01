@@ -6,3 +6,8 @@ dist/
 backend/node_modules/
 backend/.env
 .DS_Store
+
+# Local backup files
+*.backup
+*.save
+*.before-*.jsx

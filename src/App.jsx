@@ -115,21 +115,38 @@ const cardVariants = {
 }
 
 function App() {
-  const [currentPage, setCurrentPage] = useState('home')
+  const [currentPage, setCurrentPage] = useState("home")
+  const [authenticatedUser, setAuthenticatedUser] = useState(null)
 
-  // Supabase connection test
   useEffect(() => {
-    const testConnection = async () => {
-      const { error } = await supabase.auth.getSession()
+    let mounted = true
 
+    const restoreSession = async () => {
+      const { data, error } = await supabase.auth.getSession()
       if (error) {
-        console.error('Supabase connection failed:', error.message)
-      } else {
-        console.log('Supabase connected successfully! 🎉')
+        console.error("Supabase session error:", error.message)
+        return
+      }
+      if (mounted && data.session?.user) {
+        setAuthenticatedUser(data.session.user)
+        setCurrentPage("dashboard")
       }
     }
 
-    testConnection()
+    restoreSession()
+
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (!mounted) return
+        setAuthenticatedUser(session?.user ?? null)
+        setCurrentPage(session?.user ? "dashboard" : "home")
+      }
+    )
+
+    return () => {
+      mounted = false
+      authListener.subscription.unsubscribe()
+    }
   }, [])
 
   // Open Student Dashboard

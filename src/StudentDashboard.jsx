@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
+import { supabase } from './supabase'
 import {
   Home,
   Code2,
@@ -15,7 +16,8 @@ import {
   FileText,
   CheckCircle2,
   Clock3,
-  CalendarDays
+  CalendarDays,
+  LogOut
 } from 'lucide-react'
 
 import StudentProfile from './StudentProfile'
@@ -143,8 +145,7 @@ function CountUp({ value, suffix = '' }) {
   return <>{count}{suffix}</>
 }
 
-function ProfileProgress({ onComplete }) {
-  const percentage = 75
+function ProfileProgress({ onComplete, percentage }) {
   const radius = 48
   const circumference = 2 * Math.PI * radius
 
@@ -161,18 +162,14 @@ function ProfileProgress({ onComplete }) {
           <span className="section-eyebrow">YOUR PROFILE</span>
           <h2>Profile Completion</h2>
         </div>
-        <span className="profile-status">Good progress</span>
+        <span className="profile-status">
+          {percentage >= 80 ? "Excellent progress" : percentage >= 50 ? "Good progress" : "Getting started"}
+        </span>
       </div>
-
       <div className="profile-progress-content">
         <div className="progress-ring">
           <svg viewBox="0 0 120 120">
-            <circle
-              className="progress-ring-bg"
-              cx="60"
-              cy="60"
-              r={radius}
-            />
+            <circle className="progress-ring-bg" cx="60" cy="60" r={radius} />
             <motion.circle
               className="progress-ring-fill"
               cx="60"
@@ -180,33 +177,30 @@ function ProfileProgress({ onComplete }) {
               r={radius}
               initial={{ strokeDashoffset: circumference }}
               whileInView={{
-                strokeDashoffset:
-                  circumference - (percentage / 100) * circumference
+                strokeDashoffset: circumference - (percentage / 100) * circumference
               }}
               viewport={{ once: true }}
-              transition={{ duration: 1.5, ease: 'easeOut', delay: 0.2 }}
+              transition={{ duration: 1.5, ease: "easeOut", delay: 0.2 }}
               style={{
                 strokeDasharray: circumference,
                 strokeDashoffset: circumference,
-                transform: 'rotate(-90deg)',
-                transformOrigin: '60px 60px'
+                transform: "rotate(-90deg)",
+                transformOrigin: "60px 60px"
               }}
             />
           </svg>
-
           <div className="progress-ring-label">
             <strong><CountUp value={percentage} suffix="%" /></strong>
             <span>Complete</span>
           </div>
         </div>
-
         <div className="profile-progress-info">
-          <h3>You're doing great!</h3>
+          <h3>{percentage === 100 ? "Your profile is complete!" : "Keep building your profile"}</h3>
           <p>
-            Complete a few more details to make your profile
-            stand out to recruiters.
+            {percentage === 100
+              ? "Your profile details are complete and ready to showcase."
+              : "Add the missing details to make your profile stand out to recruiters."}
           </p>
-
           <div className="profile-checklist">
             <div className="profile-check-item completed">
               <CheckCircle2 size={16} />
@@ -223,7 +217,6 @@ function ProfileProgress({ onComplete }) {
           </div>
         </div>
       </div>
-
       <motion.button
         className="complete-profile-btn"
         whileHover={{ y: -2 }}
@@ -286,11 +279,72 @@ function RecentActivity() {
 }
 
 function StudentDashboard({ onBack }) {
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut()
+    if (error) {
+      console.error("Logout failed:", error.message)
+      alert("Unable to logout. Please try again.")
+    }
+  }
+
   const [activeTab, setActiveTab] = useState('Overview')
   const [selectedRole, setSelectedRole] = useState('Software Developer')
   const [showProfile, setShowProfile] = useState(false)
   const [showAssessment, setShowAssessment] = useState(false)
+  const [selectedOpportunity, setSelectedOpportunity] = useState(null)
   const [assessmentResults, setAssessmentResults] = useState([])
+  const [profileSkills, setProfileSkills] = useState([])
+  const [savedOpportunities, setSavedOpportunities] = useState([])
+
+  const [profileSkillsCount, setProfileSkillsCount] = useState(0)
+  const [profileCompletion, setProfileCompletion] = useState(0)
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem("skillbridgeSavedOpportunities") || "[]"
+      )
+      setSavedOpportunities(Array.isArray(saved) ? saved : [])
+    } catch (error) {
+      console.error("Could not load saved opportunities:", error)
+    }
+  }, [])
+
+  useEffect(() => {
+    try {
+      const savedProfile = JSON.parse(
+        localStorage.getItem("skillbridgeStudentProfile") || "{}"
+      )
+      const savedSkills = Array.isArray(savedProfile.skills)
+        ? savedProfile.skills
+        : []
+      const validSkills = savedSkills.filter(
+        (skill) => typeof skill === "string" && skill.trim()
+      )
+      setProfileSkills(validSkills)
+      setProfileSkillsCount(new Set(validSkills.map((skill) => skill.trim().toLowerCase())).size)
+      const fields = [
+        savedProfile.name,
+        savedProfile.email,
+        savedProfile.college,
+        savedProfile.course,
+        savedProfile.branch,
+        savedProfile.year,
+        savedProfile.bio,
+        validSkills.length > 0,
+        savedProfile.photo
+      ]
+      const completed = fields.filter((field) =>
+        typeof field === "boolean" ? field : Boolean(String(field || "").trim())
+      ).length
+      setProfileCompletion(Math.round((completed / fields.length) * 100))
+    } catch (error) {
+      console.error("Could not read profile details:", error)
+      setProfileSkillsCount(0)
+      setProfileCompletion(0)
+    }
+  }, [showProfile])
+
 
   // Load saved assessment results when the dashboard opens or assessment closes.
   useEffect(() => {
@@ -339,93 +393,30 @@ function StudentDashboard({ onBack }) {
     })
   }
 
-  // Match the four subjects currently available in SkillAssessment.jsx.
-  const getLatestSkillScore = (skillName) => {
+  // Normalize skill names for consistent score matching.
+  const normalizeSkillName = (name) => {
+    const key = String(name || "").trim().toLowerCase()
     const aliases = {
-      'C++': ['c++'],
-      Python: ['python'],
-      SQL: ['sql'],
-      'Web Development': ['web development']
+      "c++": "C++",
+      python: "Python",
+      sql: "SQL",
+      "web development": "Web Development",
+      "web dev": "Web Development"
     }
-
-    const acceptedNames = aliases[skillName] || [skillName.toLowerCase()]
-    const matchingResults = assessmentResults
-      .filter((result) => {
-        const resultSkill = String(result.skill || '').trim().toLowerCase()
-        return acceptedNames.includes(resultSkill)
-      })
-      .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0))
-
-    return matchingResults.length
-      ? Math.max(0, Math.min(100, Number(matchingResults[0].percentage) || 0))
-      : null
+    return aliases[key] || null
   }
 
-  const dashboardSkills = skillDefaults.map((skill) => ({
-    ...skill,
-    level: getLatestSkillScore(skill.name) ?? skill.level
-  }))
-
-  const roleTargets = {
-    'Software Developer': {
-      'C++': 90,
-      Python: 80,
-      SQL: 75,
-      'Web Development': 70
-    },
-    'AI/ML Engineer': {
-      'C++': 70,
-      Python: 95,
-      SQL: 75,
-      'Web Development': 50
-    },
-    'Data Analyst': {
-      'C++': 40,
-      Python: 85,
-      SQL: 95,
-      'Web Development': 40
-    },
-    'Web Developer': {
-      'C++': 40,
-      Python: 75,
-      SQL: 55,
-      'Web Development': 95
-    }
-  }
-
-  const gapTargets = roleTargets[selectedRole]
-
-  const analyzeSkillGap = () => {
-    return skillDefaults.map((skill) => {
-      const assessedScore = getLatestSkillScore(skill.name)
-      const target = gapTargets[skill.name]
-
-      return {
-        name: skill.name,
-        current: assessedScore,
-        target,
-        assessed: assessedScore !== null,
-        gap: assessedScore !== null
-          ? Math.max(0, target - assessedScore)
-          : null
-      }
-    })
-  }
-
-  const gapSkills = analyzeSkillGap()
-
-  const roadmapSkills = gapSkills
-    .filter((skill) => skill.assessed && skill.gap > 0)
-    .sort((a, b) => b.gap - a.gap)
-
-
-
-  // Average the latest attempt for each subject so retakes do not skew the score.
+  // Keep only the latest valid result for each assessed skill.
   const latestResultsBySkill = assessmentResults.reduce((latest, result) => {
-    const key = String(result.skill || '').trim().toLowerCase()
-    if (!key) return latest
+    const key = normalizeSkillName(result.skill)
+    const percentage = Number(result.percentage)
 
-    if (!latest[key] || (result.completedAt || 0) > (latest[key].completedAt || 0)) {
+    if (!key || !Number.isFinite(percentage)) return latest
+
+    const completedAt = Number(result.completedAt) || 0
+    const previous = latest[key]
+
+    if (!previous || completedAt >= (Number(previous.completedAt) || 0)) {
       latest[key] = result
     }
 
@@ -433,24 +424,68 @@ function StudentDashboard({ onBack }) {
   }, {})
 
   const latestResults = Object.values(latestResultsBySkill)
-  const overallSkillMatch = latestResults.length
-    ? Math.round(
-        latestResults.reduce(
-          (total, result) => total + (Number(result.percentage) || 0),
-          0
-        ) / latestResults.length
-      )
-    : 68
 
+  const getLatestSkillScore = (skillName) => {
+    const result = latestResultsBySkill[skillName]
+    if (!result) return null
+    return Math.max(0, Math.min(100, Number(result.percentage)))
+  }
+
+  const dashboardSkills = skillDefaults.map((skill) => {
+    const score = getLatestSkillScore(skill.name)
+    return { ...skill, level: score, assessed: score !== null }
+  })
+
+  const roleTargets = {
+    "Software Developer": {
+      "C++": 90, Python: 80, SQL: 75, "Web Development": 70
+    },
+    "AI/ML Engineer": {
+      "C++": 70, Python: 95, SQL: 75, "Web Development": 50
+    },
+    "Data Analyst": {
+      "C++": 40, Python: 85, SQL: 95, "Web Development": 40
+    },
+    "Web Developer": {
+      "C++": 40, Python: 75, SQL: 55, "Web Development": 95
+    }
+  }
+
+  const gapTargets = roleTargets[selectedRole] || roleTargets["Software Developer"]
+
+  const analyzeSkillGap = () => skillDefaults.map((skill) => {
+    const assessedScore = getLatestSkillScore(skill.name)
+    const target = gapTargets[skill.name]
+
+    return {
+      name: skill.name,
+      current: assessedScore,
+      target,
+      assessed: assessedScore !== null,
+      gap: assessedScore !== null ? Math.max(0, target - assessedScore) : null
+    }
+  })
+
+  const gapSkills = analyzeSkillGap()
+  const roadmapSkills = gapSkills
+    .filter((skill) => skill.assessed && skill.gap > 0)
+    .sort((a, b) => b.gap - a.gap)
+
+  // Average latest scores only; unassessed skills are excluded.
+  const overallSkillMatch = latestResults.length
+    ? Math.round(latestResults.reduce(
+        (total, result) => total + Number(result.percentage), 0
+      ) / latestResults.length)
+    : 0
   const biggestSkillGap = roadmapSkills[0] || null
 
   const statCards = [
     {
       label: 'Skills Added',
-      value: 12,
+      value: profileSkillsCount,
       icon: Code2,
       iconClass: 'blue',
-      note: 'Keep building your profile'
+      note: 'Skills in your profile'
     },
     {
       label: 'Assessments Completed',
@@ -463,11 +498,11 @@ function StudentDashboard({ onBack }) {
     },
     {
       label: 'Profile Completion',
-      value: 75,
+      value: profileCompletion,
       suffix: '%',
       icon: UserRound,
       iconClass: 'green',
-      note: 'Almost there!'
+      note: profileCompletion === 100 ? 'Profile complete' : 'Complete your profile details'
     },
     {
       label: 'Opportunities',
@@ -477,6 +512,67 @@ function StudentDashboard({ onBack }) {
       note: 'Matching your interests'
     }
   ]
+
+  const getOpportunityId = (job) =>
+    `${job.company}-${job.role}`
+
+  const isOpportunitySaved = (job) =>
+    savedOpportunities.some(
+      (item) => getOpportunityId(item) === getOpportunityId(job)
+    )
+
+  const toggleSavedOpportunity = (job) => {
+    setSavedOpportunities((current) => {
+      const exists = current.some(
+        (item) => getOpportunityId(item) === getOpportunityId(job)
+      )
+      const updated = exists
+        ? current.filter(
+            (item) => getOpportunityId(item) !== getOpportunityId(job)
+          )
+        : [...current, job]
+
+      localStorage.setItem(
+        "skillbridgeSavedOpportunities",
+        JSON.stringify(updated)
+      )
+      return updated
+    })
+  }
+
+  const handleApplyNow = (job) => {
+    const applicationUrl =
+      job.applyUrl || job.applicationUrl || job.url
+
+    if (applicationUrl) {
+      window.open(applicationUrl, "_blank", "noopener,noreferrer")
+    } else {
+      alert("Application link is not available for this opportunity yet.")
+    }
+  }
+
+  const getOpportunitySkillMatch = (job) => {
+    const requiredSkills = Array.isArray(job.skills)
+      ? job.skills
+      : String(job.skills || "").split(",").map((skill) => skill.trim()).filter(Boolean)
+
+    const expandSkill = (skill) => {
+      const normalized = skill.toLowerCase().replace(/[\\s._-]/g, "")
+      if (normalized === "html/css" || normalized === "htmlcss") return ["html", "css"]
+      return [normalized]
+    }
+
+    const studentSkillSet = new Set(profileSkills.flatMap(expandSkill))
+    const matched = requiredSkills.filter((skill) =>
+      expandSkill(skill).some((item) => studentSkillSet.has(item))
+    )
+    const missing = requiredSkills.filter((skill) => !matched.includes(skill))
+    const percentage = requiredSkills.length
+      ? Math.round((matched.length / requiredSkills.length) * 100)
+      : 0
+
+    return { requiredSkills, matched, missing, percentage }
+  }
 
   if (showProfile) {
     return (
@@ -544,6 +640,10 @@ function StudentDashboard({ onBack }) {
             </button>
           </div>
 
+          <button className="back-home" onClick={handleLogout}>
+            <LogOut size={16} />
+            Logout
+          </button>
           <button className="back-home" onClick={onBack}>
             <ArrowLeft size={16} />
             Back to Home
@@ -674,7 +774,7 @@ function StudentDashboard({ onBack }) {
 
         {/* PROFILE AND RECENT ACTIVITY */}
         <div className="dashboard-overview-grid">
-          <ProfileProgress onComplete={openProfile} />
+          <ProfileProgress onComplete={openProfile} percentage={profileCompletion} />
           <RecentActivity />
         </div>
 
@@ -710,7 +810,7 @@ function StudentDashboard({ onBack }) {
               >
                 <div className="skill-info">
                   <span>{skill.name}</span>
-                  <strong>{skill.level}%</strong>
+                  <strong>{skill.assessed ? `${skill.level}%` : "Not assessed"}</strong>
                 </div>
 
                 <div className="skill-track">
@@ -718,7 +818,7 @@ function StudentDashboard({ onBack }) {
                     className="skill-fill"
                     style={{ background: skill.color }}
                     initial={{ width: 0 }}
-                    whileInView={{ width: `${skill.level}%` }}
+                    whileInView={{ width: `${skill.assessed ? skill.level : 0}%` }}
                     viewport={{ once: true }}
                     transition={{
                       duration: 1.2,
@@ -761,18 +861,18 @@ function StudentDashboard({ onBack }) {
                 <div style={{ width: `${overallSkillMatch}%` }} />
               </div>
               <p>
-                {assessmentResults.length
-                  ? `Based on ${assessmentResults.length} completed assessment${assessmentResults.length === 1 ? '' : 's'}. Keep improving!`
-                  : 'Complete a skill assessment to see your actual skill match.'}
+                {latestResults.length
+                  ? `Based on ${latestResults.length} assessed skill${latestResults.length === 1 ? "" : "s"} across ${assessmentResults.length} completed assessment${assessmentResults.length === 1 ? "" : "s"}.`
+                  : "Complete a skill assessment to see your actual skill match."}
               </p>
               <span className="gap-score-tag">
-                {assessmentResults.length
+                {latestResults.length
                   ? overallSkillMatch >= 80
                     ? 'Strong Progress'
                     : overallSkillMatch >= 50
                       ? 'Good Progress'
                       : 'Needs Improvement'
-                  : 'Sample Analysis'}
+                  : 'Assessment Needed'}
               </span>
             </div>
 
@@ -796,10 +896,7 @@ function StudentDashboard({ onBack }) {
             <div className="gap-card-heading">
               <div>
                 <span className="section-eyebrow">SKILL COMPARISON</span>
-                <label
-                  htmlFor="target-role"
-                  style={{ display: 'block', marginTop: '12px', marginBottom: '6px', fontWeight: 600 }}
-                >
+                <label htmlFor="target-role" className="gap-role-label">
                   Select your target career role
                 </label>
 
@@ -807,14 +904,7 @@ function StudentDashboard({ onBack }) {
                   id="target-role"
                   value={selectedRole}
                   onChange={(event) => setSelectedRole(event.target.value)}
-                  style={{
-                    padding: '10px 14px',
-                    borderRadius: '8px',
-                    border: '1px solid #269EDB',
-                    marginBottom: '12px',
-                    maxWidth: '100%',
-                    cursor: 'pointer'
-                  }}
+                  className="gap-role-select"
                 >
                   <option value="Software Developer">Software Developer</option>
                   <option value="AI/ML Engineer">AI/ML Engineer</option>
@@ -847,13 +937,15 @@ function StudentDashboard({ onBack }) {
                       <motion.div
                         className="gap-bar-fill"
                         initial={{ width: 0 }}
-                        whileInView={{ width: skill.current + '%' }}
+                        whileInView={{ width: skill.current === 0 ? '1%' : skill.current + '%' }}
                         viewport={{ once: true }}
                         transition={{ duration: 1, delay: index * 0.12 }}
                       />
                       <span
                         className="gap-target-marker"
                         style={{ left: skill.target + '%' }}
+                        title={`Industry target: ${skill.target}%`}
+                        aria-label={`Industry target: ${skill.target}%`}
                       />
                     </>
                   )}
@@ -864,7 +956,7 @@ function StudentDashboard({ onBack }) {
                     {skill.gap === 0 ? 'Target achieved' : `${skill.gap} points to go`}
                   </p>
                 ) : (
-                  <button onClick={openAssessment}>Take assessment</button>
+                  <button className="gap-assessment-btn" onClick={openAssessment}>Take assessment</button>
                 )}
               </div>
             ))}
@@ -889,8 +981,8 @@ function StudentDashboard({ onBack }) {
                     <div>
                       <h4>Improve {skill.name}</h4>
                       <p>
-                        Current level: {skill.current}%.
-                        Target: {skill.target}%.
+                        Current level: {skill.current}%.{" "}
+                        Target: {skill.target}%.{" "}
                         {skill.gap} points to go.
                       </p>
                     </div>
@@ -992,7 +1084,7 @@ function StudentDashboard({ onBack }) {
 
                 <button
                   className="job-apply"
-                  onClick={() => alert('Opportunity details will be connected soon!')}
+                  onClick={() => setSelectedOpportunity(job)}
                 >
                   View Details <ArrowRight size={14} />
                 </button>
@@ -1028,6 +1120,147 @@ function StudentDashboard({ onBack }) {
           </button>
         </motion.section>
 
+
+        {selectedOpportunity && (() => {
+          const skillMatch = getOpportunitySkillMatch(selectedOpportunity)
+          const saved = isOpportunitySaved(selectedOpportunity)
+
+          return (
+            <div className="opportunity-modal-overlay" onClick={() => setSelectedOpportunity(null)}>
+              <div
+                className="opportunity-modal"
+                onClick={(event) => event.stopPropagation()}
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${selectedOpportunity.role} details`}
+              >
+                <button
+                  className="opportunity-modal-close"
+                  onClick={() => setSelectedOpportunity(null)}
+                  aria-label="Close opportunity details"
+                  type="button"
+                >
+                  ×
+                </button>
+
+                <div className="opportunity-modal-company">
+                  <div
+                    className="opportunity-company-logo"
+                    style={{ background: selectedOpportunity.color || "#269edb" }}
+                  >
+                    {selectedOpportunity.logo || selectedOpportunity.company?.charAt(0) || "O"}
+                  </div>
+                  <div className="opportunity-modal-company-text">
+                    <span className="job-type">{selectedOpportunity.type || "Opportunity"}</span>
+                    <h3>{selectedOpportunity.company}</h3>
+                  </div>
+                </div>
+
+                <h2>{selectedOpportunity.role}</h2>
+
+                <div className="opportunity-modal-info">
+                  <div>
+                    <span className="opportunity-modal-label">LOCATION</span>
+                    <p>{selectedOpportunity.location || "Not specified"}</p>
+                  </div>
+                  {selectedOpportunity.duration && (
+                    <div>
+                      <span className="opportunity-modal-label">DURATION</span>
+                      <p>{selectedOpportunity.duration}</p>
+                    </div>
+                  )}
+                  {selectedOpportunity.stipend && (
+                    <div>
+                      <span className="opportunity-modal-label">STIPEND</span>
+                      <p>{selectedOpportunity.stipend}</p>
+                    </div>
+                  )}
+                  {(selectedOpportunity.deadline || selectedOpportunity.applyBy) && (
+                    <div>
+                      <span className="opportunity-modal-label">APPLICATION DEADLINE</span>
+                      <p>{selectedOpportunity.deadline || selectedOpportunity.applyBy}</p>
+                    </div>
+                  )}
+                </div>
+
+                <section className="opportunity-match-section">
+                  <div className="opportunity-match-heading">
+                    <div>
+                      <span className="opportunity-modal-label">YOUR SKILL MATCH</span>
+                      <h3>{skillMatch.percentage}%</h3>
+                    </div>
+                    <span className="opportunity-match-count">
+                      {skillMatch.matched.length} of {skillMatch.requiredSkills.length} skills matched
+                    </span>
+                  </div>
+
+                  <div className="opportunity-match-track">
+                    <div
+                      className="opportunity-match-fill"
+                      style={{ width: `${skillMatch.percentage}%` }}
+                    />
+                  </div>
+
+                  <span className="opportunity-modal-label">REQUIRED SKILLS</span>
+                  <div className="opportunity-skill-comparison">
+                    {skillMatch.matched.map((skill) => (
+                      <span className="opportunity-comparison-chip matched" key={`matched-${skill}`}>
+                        ✓ {skill}
+                      </span>
+                    ))}
+                    {skillMatch.missing.map((skill) => (
+                      <span className="opportunity-comparison-chip missing" key={`missing-${skill}`}>
+                        + {skill}
+                      </span>
+                    ))}
+                    {!skillMatch.requiredSkills.length && (
+                      <p className="opportunity-match-note">Required skills have not been specified.</p>
+                    )}
+                  </div>
+
+                  {skillMatch.missing.length > 0 && (
+                    <div className="opportunity-missing-section">
+                      <p>Skills to develop for this opportunity:</p>
+                      <div className="opportunity-skill-chips">
+                        {skillMatch.missing.map((skill) => (
+                          <span className="opportunity-skill-chip" key={`learn-${skill}`}>{skill}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {skillMatch.requiredSkills.length > 0 && skillMatch.missing.length === 0 && (
+                    <p className="opportunity-match-success">
+                      ✓ You have all the listed required skills in your profile.
+                    </p>
+                  )}
+                </section>
+
+                {selectedOpportunity.description && (
+                  <p className="opportunity-modal-description">{selectedOpportunity.description}</p>
+                )}
+
+                <div className="opportunity-modal-actions">
+                  <button
+                    className="opportunity-apply-btn"
+                    onClick={() => handleApplyNow(selectedOpportunity)}
+                    type="button"
+                  >
+                    Apply Now <ArrowRight size={16} />
+                  </button>
+                  <button
+                    className="opportunity-save-btn"
+                    onClick={() => toggleSavedOpportunity(selectedOpportunity)}
+                    type="button"
+                    aria-pressed={saved}
+                  >
+                    {saved ? "♥ Saved" : "♡ Save Opportunity"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )
+        })()}
         <footer className="dashboard-footer">
           © 2026 SkillBridge. Connecting Skills with Opportunities.
         </footer>

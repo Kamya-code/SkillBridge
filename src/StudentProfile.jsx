@@ -78,9 +78,33 @@ function StudentProfile({ onBack }) {
     }
   }, [])
   // AUTO-FILL PROFILE FROM SUPABASE AUTH
-useEffect(() => {
-  // Previous message wala complete code
-}, [])
+  useEffect(() => {
+    let active = true
+
+    const loadAuthProfile = async () => {
+      const { data, error } = await supabase.auth.getUser()
+
+      if (error) {
+        console.error("Unable to load authenticated user:", error.message)
+        return
+      }
+
+      if (!active || !data.user) return
+
+      const user = data.user
+      const metadata = user.user_metadata || {}
+
+      setName((current) => current || metadata.full_name || "")
+      setEmail((current) => current || user.email || "")
+      setCollege((current) => current || metadata.college || "")
+    }
+
+    loadAuthProfile()
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   const handlePhoto = (event) => {
     const file = event.target.files?.[0]
